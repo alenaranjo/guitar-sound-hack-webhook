@@ -2,7 +2,7 @@ import crypto from "crypto";
 import { initializeApp, cert, getApps } from "firebase-admin/app";
 import { getDatabase } from "firebase-admin/database";
 
-const TARGET_PRICE_ID = "pri_01ma4vdv434f8p1t0k1b2ahvw4";
+const TARGET_PRICE_ID = "pri_01ma5fhpjw7za8nabfgxgxsn93";
 
 function getDb() {
   if (!getApps().length) {
