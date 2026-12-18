@@ -77,6 +77,28 @@ function matchesTargetPrice(data) {
   return items.some((item) => item?.price?.id === TARGET_PRICE_ID || item?.price_id === TARGET_PRICE_ID);
 }
 
+// Reembolsos y contracargos: solo tocan al usuario cuyo acceso vino de esa misma transacción.
+async function handleAdjustment(adj) {
+  const { action, status, transaction_id: txId } = adj;
+  if (!txId || status !== "approved") return { ignored: true, reason: "Not approved" };
+
+  const restore = action === "chargeback_reverse";
+  const revoke = action === "chargeback" || (action === "refund" && adj.type === "full");
+  if (!restore && !revoke) return { ignored: true, reason: "No access change" };
+
+  const users = getDb().ref("users");
+  const snap = await users.orderByChild("paddleTransactionId").equalTo(txId).once("value");
+  const keys = Object.keys(snap.val() || {});
+  for (const key of keys) {
+    await users.child(key).update({
+      hasLabAccess: restore,
+      paddleRevokedTransactionId: restore ? null : txId,
+      labAccessUpdatedAt: new Date().toISOString(),
+    });
+  }
+  return { received: true, updated: keys.length };
+}
+
 export default async function handler(req, res) {
   if (req.method !== "POST") {
     return res.status(405).json({ error: "Method not allowed" });
@@ -104,13 +126,23 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: "Missing user identifier in custom_data" });
       }
 
-      const db = getDb();
-      await db.ref(`users/${userKey}`).update({
+      const userRef = getDb().ref(`users/${userKey}`);
+      // Un reenvío del pago no debe devolver el acceso de una compra ya reembolsada.
+      const revoked = await userRef.child("paddleRevokedTransactionId").once("value");
+      if (tx.id && revoked.val() === tx.id) {
+        return res.status(200).json({ ignored: true, reason: "Transaction refunded" });
+      }
+
+      await userRef.update({
         hasLabAccess: true,
         paddleTransactionId: tx.id || null,
         paddleCustomerId: tx.customer_id || null,
         labAccessUpdatedAt: new Date().toISOString(),
       });
+    }
+
+    if (event.event_type === "adjustment.created" || event.event_type === "adjustment.updated") {
+      return res.status(200).json(await handleAdjustment(event.data || {}));
     }
 
     return res.status(200).json({ received: true });
